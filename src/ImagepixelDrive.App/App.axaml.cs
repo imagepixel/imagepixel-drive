@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -76,6 +77,10 @@ public partial class App : Application
             CreateTrayIcon(desktop);
             Instance?.OnShowRequested(() => Avalonia.Threading.Dispatcher.UIThread.Post(ShowWindow));
 
+            // the setup program is about to replace the files: the drive goes as with "Quit",
+            // and what is not stored by then waits in the cache for the next start
+            Instance?.OnQuitRequested(() => Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = QuitAsync(desktop)));
+
             // macOS: a click on the icon in the Dock brings the window back
             if (TryGetFeature(typeof(IActivatableLifetime)) is IActivatableLifetime activatable)
             {
@@ -101,17 +106,7 @@ public partial class App : Application
         open.Click += (_, _) => ShowWindow();
 
         var exit = new NativeMenuItem("Beenden");
-        exit.Click += async (_, _) =>
-        {
-            _exiting = true;
-            if (_viewModel is not null)
-            {
-                // remove the drive before leaving; what is not stored yet waits for the next start
-                await _viewModel.ShutdownAsync();
-            }
-
-            desktop.Shutdown();
-        };
+        exit.Click += async (_, _) => await QuitAsync(desktop);
 
         var tray = new TrayIcon
         {
@@ -122,6 +117,23 @@ public partial class App : Application
         tray.Clicked += (_, _) => ShowWindow();
 
         TrayIcon.SetIcons(this, [tray]);
+    }
+
+    private async Task QuitAsync(IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        if (_exiting)
+        {
+            return;
+        }
+
+        _exiting = true;
+        if (_viewModel is not null)
+        {
+            // remove the drive before leaving; what is not stored yet waits for the next start
+            await _viewModel.ShutdownAsync();
+        }
+
+        desktop.Shutdown();
     }
 
     private void ShowWindow()

@@ -92,7 +92,7 @@ A drive is not a Cryptomator vault; the two cannot open each other's files.
 
 ## Status
 
-Early development, version 0.1.1. Nothing is signed yet, and nobody has used the
+Early development, version 0.1.2. Nothing is signed yet, and nobody has used the
 application in daily work.
 
 The **Windows** version has a setup program. Its tests show a real drive and run real

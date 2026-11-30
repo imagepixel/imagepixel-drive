@@ -12,8 +12,9 @@ namespace ImagepixelDrive.App;
 /// </summary>
 /// <remarks>
 /// Windows: a named mutex, which the setup program also uses to notice that the
-/// application is running, and a named event to ask for the window. macOS and Linux:
-/// a locked file in the folder of the settings, because their named mutexes do not
+/// application is running, a named event to ask for the window, and one the setup
+/// program sets to ask the application to end before it replaces its files. macOS and
+/// Linux: a locked file in the folder of the settings, because their named mutexes do not
 /// reach from one way of starting a program to another, and a pipe to ask for the window.
 /// </remarks>
 internal sealed class SingleInstance : IDisposable
@@ -21,10 +22,14 @@ internal sealed class SingleInstance : IDisposable
     /// <summary>The installer uses this name to notice that the application is running.</summary>
     public const string MutexName = "ImagepixelDrive.SingleInstance";
 
+    /// <summary>The installer sets the event of this name to ask the application to end.</summary>
+    public const string QuitEventName = "ImagepixelDrive.Quit";
+
     private const string ShowEventName = "ImagepixelDrive.ShowWindow";
 
     private readonly IDisposable _claim;
     private readonly EventWaitHandle? _showEvent;
+    private readonly EventWaitHandle? _quitEvent;
     private readonly CancellationTokenSource _stop = new();
 
     private SingleInstance(IDisposable claim)
@@ -33,6 +38,7 @@ internal sealed class SingleInstance : IDisposable
         if (OperatingSystem.IsWindows())
         {
             _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+            _quitEvent = new EventWaitHandle(false, EventResetMode.ManualReset, QuitEventName);
         }
     }
 
@@ -118,6 +124,31 @@ internal sealed class SingleInstance : IDisposable
         thread.Start();
     }
 
+    /// <summary>
+    /// Calls the handler once, on a background thread, when the setup program asks the
+    /// application to end because it is about to replace its files. Windows only.
+    /// </summary>
+    public void OnQuitRequested(Action handler)
+    {
+        if (_quitEvent is not { } quitEvent)
+        {
+            return;
+        }
+
+        var thread = new Thread(() =>
+        {
+            if (WaitHandle.WaitAny([quitEvent, _stop.Token.WaitHandle]) == 0)
+            {
+                handler();
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "SingleInstance quit",
+        };
+        thread.Start();
+    }
+
     private void ListenOnPipe(Action handler)
     {
         while (!_stop.IsCancellationRequested)
@@ -165,6 +196,7 @@ internal sealed class SingleInstance : IDisposable
     {
         _stop.Cancel();
         _showEvent?.Dispose();
+        _quitEvent?.Dispose();
         _claim.Dispose();
     }
 }

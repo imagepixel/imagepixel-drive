@@ -11,6 +11,9 @@
 
 #define AppName "Imagepixel Drive"
 #define AppExe "ImagepixelDrive.exe"
+; the names the application uses, see SingleInstance.cs
+#define AppMutex "ImagepixelDrive.SingleInstance"
+#define QuitEvent "ImagepixelDrive.Quit"
 
 [Setup]
 AppId={{9F619676-897E-4D7D-8D14-E303EC6B2411}
@@ -37,9 +40,9 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ; WinFsp contains a driver, which needs administrator rights to install
 PrivilegesRequired=admin
 MinVersion=10.0.17763
-; the application holds this mutex while it runs, so setup can ask to close it
-AppMutex=ImagepixelDrive.SingleInstance
-CloseApplications=yes
+; Setup ends a running application itself, see CloseRunningApplication below, so neither
+; the question to close it by hand nor the Restart Manager is needed.
+CloseApplications=no
 
 [Languages]
 Name: "german"; MessagesFile: "compiler:Languages\German.isl"
@@ -58,10 +61,12 @@ Name: "autostart"; Description: "{cm:AutoStart}"; GroupDescription: "{cm:Options
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "..\artifacts\publish\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
-Source: "..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\NUTZUNGSHINWEISE.md"; DestDir: "{app}"; Flags: ignoreversion
+; restartreplace: a file that is still in use, by an application that Windows cannot end,
+; is replaced at the next restart instead of stopping the setup with an error
+Source: "..\artifacts\publish\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace uninsrestartdelete
+Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion restartreplace
+Source: "..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion restartreplace
+Source: "..\NUTZUNGSHINWEISE.md"; DestDir: "{app}"; Flags: ignoreversion restartreplace
 ; the unmodified installer of the WinFsp project
 Source: "..\.build\winfsp\{#WinFspMsi}"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: NeedsWinFsp
 
@@ -77,6 +82,56 @@ Filename: "msiexec.exe"; Parameters: "/i ""{tmp}\{#WinFspMsi}"" /qn /norestart";
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Code]
+// Ends a running application before its files are replaced or removed. First it is asked
+// to end by itself: it then removes the drive and gives files that are not stored yet up
+// to half a minute to reach the storage, so it gets a minute and a half. A version that
+// does not know the request, or one that does not end in time, is ended by force together
+// with rclone; files not stored by then stay in the cache and are stored at the next
+// start. What still runs after that, because Windows waits in the middle of a call, keeps
+// its files; they are replaced at the next restart.
+procedure CloseRunningApplication;
+var
+  ResultCode, Waited: Integer;
+begin
+  if not CheckForMutexes('{#AppMutex}') then
+    Exit;
+
+  if Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "try { [void][System.Threading.EventWaitHandle]::OpenExisting(''{#QuitEvent}'').Set(); exit 0 } catch { exit 1 }"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+  begin
+    Waited := 0;
+    while CheckForMutexes('{#AppMutex}') and (Waited < 90000) do
+    begin
+      Sleep(250);
+      Waited := Waited + 250;
+    end;
+  end;
+
+  if CheckForMutexes('{#AppMutex}') then
+  begin
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM {#AppExe}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Waited := 0;
+    while CheckForMutexes('{#AppMutex}') and (Waited < 5000) do
+    begin
+      Sleep(250);
+      Waited := Waited + 250;
+    end;
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  CloseRunningApplication;
+  Result := '';
+end;
+
+function InitializeUninstall: Boolean;
+begin
+  CloseRunningApplication;
+  Result := True;
+end;
+
 // WinFsp records its installation folder in the 32-bit view of the registry.
 function NeedsWinFsp: Boolean;
 var
