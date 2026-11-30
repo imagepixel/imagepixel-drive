@@ -30,6 +30,14 @@ public sealed record DriveMountOptions(string CacheDirectory, string VolumeName 
     /// </summary>
     public bool CacheReads { get; init; } = true;
 
+    /// <summary>
+    /// How much space the cache folder leaves free on its disk. Files that were read are
+    /// removed from it, the longest unused first, until that much is free again; files that
+    /// still wait to be stored stay. Without it a program that reads the whole drive, such
+    /// as a backup, would fill the disk with files read during the last hour.
+    /// </summary>
+    public long MinimumFreeSpace { get; init; } = 10L * 1024 * 1024 * 1024;
+
     /// <summary>The options that fit the place a drive is stored at.</summary>
     public static DriveMountOptions For(DriveStorage storage, string cacheDirectory, string? logFile = null) =>
         storage is FolderStorage
@@ -237,6 +245,11 @@ public sealed class DriveMount : IAsyncDisposable
             "--vfs-cache-mode", options.CacheReads ? "full" : "writes",
             "--cache-dir", options.CacheDirectory,
             "--dir-cache-time", Duration(options.DirectoryCacheTime),
+
+            // read files leave the cache once the disk gets full, and the cache is looked
+            // at more often than every minute, so that a fast reader cannot outrun it
+            "--vfs-cache-min-free-space", $"{options.MinimumFreeSpace / (1024 * 1024)}M",
+            "--vfs-cache-poll-interval", "15s",
 
             "--rc", "--rc-addr", $"127.0.0.1:{port}",
             "-v",

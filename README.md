@@ -235,6 +235,9 @@ rclone stores a file a few seconds after it was closed. If the application or th
 computer stops before that, the file waits in the cache folder and is stored when the
 drive is shown the next time. Disconnecting a drive removes its cache folder, with
 the files that have not been stored by then; the application says so if there are any.
+Files that were only read leave the cache after an hour, or sooner once less than 10 GB
+are free on the disk, so that reading the whole drive, for example for a backup, does
+not fill the disk.
 
 Both sides of an offline folder carry a small file named `.imagepixel-offline`; a
 sync only runs while both have it. The password and the access key are kept with the
